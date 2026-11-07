@@ -35,101 +35,101 @@ func NewProductHandler(db database.Service, uploader *service.ImageKitUploader) 
 func (h *ProductHandler) ListProducts(c *gin.Context) {
 	var products []model.Product
 	if err := h.repository.ListAvailable(&products); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list products"})
+		writeInternalError(c, "could not list products")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"products": products})
+	writeSuccess(c, http.StatusOK, "products retrieved successfully", products)
 }
 
 // GetProduct returns one available product for the public catalog.
 func (h *ProductHandler) GetProduct(c *gin.Context) {
 	productID, err := productIDFromPath(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid product id", err.Error())
 		return
 	}
 
 	var product model.Product
 	if err := h.repository.FindAvailable(productID, &product); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+			writeError(c, http.StatusNotFound, "product not found", nil)
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get product"})
+		writeInternalError(c, "could not get product")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"product": product})
+	writeSuccess(c, http.StatusOK, "product retrieved successfully", product)
 }
 
 // CreateProduct creates a product and uploads its image to ImageKit.
 func (h *ProductHandler) CreateProduct(c *gin.Context) {
 	adminID, ok := auth.AdminID(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid admin identity"})
+		writeError(c, http.StatusUnauthorized, "invalid admin identity", nil)
 		return
 	}
 
 	_, product, image, err := parseProductForm(c, true)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid product request", err.Error())
 		return
 	}
 	if h.uploader == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ImageKit is not configured"})
+		writeError(c, http.StatusServiceUnavailable, "ImageKit is not configured", nil)
 		return
 	}
 
 	imageURL, fileID, err := h.uploader.Upload(c.Request.Context(), image)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadGateway, "could not upload product image", err.Error())
 		return
 	}
 
 	product.AdminID = int32(adminID)
 	productImage := model.ProductImage{ImageURL: imageURL, FileID: &fileID, IsPrimary: true}
 	if err := h.repository.Create(int32(adminID), &product, &productImage); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create product"})
+		writeInternalError(c, "could not create product")
 		return
 	}
 	product.Images = []model.ProductImage{productImage}
 
-	c.JSON(http.StatusCreated, gin.H{"product": product})
+	writeSuccess(c, http.StatusCreated, "product created successfully", product)
 }
 
 // UpdateProduct updates product fields and optionally replaces its primary image.
 func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 	adminID, ok := auth.AdminID(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid admin identity"})
+		writeError(c, http.StatusUnauthorized, "invalid admin identity", nil)
 		return
 	}
 	productID, err := productIDFromPath(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid product id", err.Error())
 		return
 	}
 
 	values, _, image, err := parseProductForm(c, false)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid product request", err.Error())
 		return
 	}
 	if len(values) == 0 && image == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one product field or image is required"})
+		writeError(c, http.StatusBadRequest, "at least one product field or image is required", nil)
 		return
 	}
 
 	var uploadedImage *model.ProductImage
 	if image != nil {
 		if h.uploader == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ImageKit is not configured"})
+			writeError(c, http.StatusServiceUnavailable, "ImageKit is not configured", nil)
 			return
 		}
 		imageURL, fileID, uploadErr := h.uploader.Upload(c.Request.Context(), image)
 		if uploadErr != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": uploadErr.Error()})
+			writeError(c, http.StatusBadGateway, "could not upload product image", uploadErr.Error())
 			return
 		}
 		uploadedImage = &model.ProductImage{ImageURL: imageURL, FileID: &fileID, IsPrimary: true}
@@ -137,55 +137,55 @@ func (h *ProductHandler) UpdateProduct(c *gin.Context) {
 
 	if err := h.repository.Update(int32(adminID), productID, values, uploadedImage); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+			writeError(c, http.StatusNotFound, "product not found", nil)
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update product"})
+		writeInternalError(c, "could not update product")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "product updated successfully"})
+	writeSuccess(c, http.StatusOK, "product updated successfully", nil)
 }
 
 // DeleteProduct removes a product and its database image records.
 func (h *ProductHandler) DeleteProduct(c *gin.Context) {
 	adminID, ok := auth.AdminID(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid admin identity"})
+		writeError(c, http.StatusUnauthorized, "invalid admin identity", nil)
 		return
 	}
 	productID, err := productIDFromPath(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid product id", err.Error())
 		return
 	}
 
 	fileIDs, err := h.repository.ImageFileIDs(int32(adminID), productID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not find product images"})
+		writeInternalError(c, "could not find product images")
 		return
 	}
 	if len(fileIDs) > 0 && h.uploader == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ImageKit is not configured"})
+		writeError(c, http.StatusServiceUnavailable, "ImageKit is not configured", nil)
 		return
 	}
 	for _, fileID := range fileIDs {
 		if err := h.uploader.Delete(c.Request.Context(), fileID); err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			writeError(c, http.StatusBadGateway, "could not delete product image", err.Error())
 			return
 		}
 	}
 
 	if err := h.repository.Delete(int32(adminID), productID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+			writeError(c, http.StatusNotFound, "product not found", nil)
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not delete product"})
+		writeInternalError(c, "could not delete product")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "product deleted successfully"})
+	writeSuccess(c, http.StatusOK, "product deleted successfully", nil)
 }
 
 func parseProductForm(c *gin.Context, required bool) (map[string]interface{}, model.Product, *multipart.FileHeader, error) {

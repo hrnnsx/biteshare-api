@@ -22,23 +22,23 @@ func NewPaymentHandler(paymentService payment.PaymentService, uploader *ecomserv
 // SubmitProof handles POST /payments/proof.
 func (h *PaymentHandler) SubmitProof(c *gin.Context) {
 	if err := c.Request.ParseMultipartForm(10 << 20); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "request must be multipart/form-data"})
+		writeError(c, http.StatusBadRequest, "request must be multipart/form-data", nil)
 		return
 	}
 
 	orderNumber := strings.TrimSpace(c.PostForm("order_number"))
 	if orderNumber == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "order_number is required"})
+		writeError(c, http.StatusBadRequest, "order_number is required", nil)
 		return
 	}
 
 	file, err := c.FormFile("image")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "image is required"})
+		writeError(c, http.StatusBadRequest, "image is required", nil)
 		return
 	}
 	if h.uploader == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ImageKit is not configured"})
+		writeError(c, http.StatusServiceUnavailable, "ImageKit is not configured", nil)
 		return
 	}
 
@@ -52,49 +52,46 @@ func (h *PaymentHandler) SubmitProof(c *gin.Context) {
 	if err != nil {
 		switch {
 		case errors.Is(err, payment.ErrPaymentNotFound):
-			c.JSON(http.StatusNotFound, gin.H{"error": "payment not found"})
+			writeError(c, http.StatusNotFound, "payment not found", nil)
 		case errors.Is(err, payment.ErrPaymentAlreadyClosed):
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			writeError(c, http.StatusConflict, "payment is already completed", nil)
 		default:
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			writeError(c, http.StatusBadGateway, "could not upload payment proof", err.Error())
 		}
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"message": "payment proof submitted successfully",
-		"data":    result,
-	})
+	writeSuccess(c, http.StatusOK, "payment proof submitted successfully", result)
 }
 
 // ListProofs handles GET /payments/proofs for admins.
 func (h *PaymentHandler) ListProofs(c *gin.Context) {
 	proofs, err := h.service.ListProofs(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list payment proofs"})
+		writeInternalError(c, "could not list payment proofs")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": proofs})
+	writeSuccess(c, http.StatusOK, "payment proofs retrieved successfully", proofs)
 }
 
 // GetProof handles GET /payments/proofs/:order_number for admins.
 func (h *PaymentHandler) GetProof(c *gin.Context) {
 	orderNumber := strings.TrimSpace(c.Param("order_number"))
 	if orderNumber == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "order_number is required"})
+		writeError(c, http.StatusBadRequest, "order_number is required", nil)
 		return
 	}
 
 	proof, err := h.service.GetProof(c.Request.Context(), orderNumber)
 	if err != nil {
 		if errors.Is(err, payment.ErrPaymentProofNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "payment proof not found"})
+			writeError(c, http.StatusNotFound, "payment proof not found", nil)
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get payment proof"})
+		writeInternalError(c, "could not get payment proof")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": proof})
+	writeSuccess(c, http.StatusOK, "payment proof retrieved successfully", proof)
 }

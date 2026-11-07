@@ -22,7 +22,7 @@ func NewOrderHandler(orderService *service.OrderService) *OrderHandler {
 func (h *OrderHandler) Checkout(c *gin.Context) {
 	var input dto.CheckoutRequest
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "invalid checkout request", err.Error())
 		return
 	}
 
@@ -32,15 +32,12 @@ func (h *OrderHandler) Checkout(c *gin.Context) {
 		case errors.Is(err, repository.ErrDuplicateProduct),
 			errors.Is(err, repository.ErrProductUnavailable),
 			errors.Is(err, repository.ErrInsufficientStock):
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			writeError(c, http.StatusConflict, "checkout could not be completed", err.Error())
 		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create order"})
+			writeInternalError(c, "could not create order")
 		}
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{
-		"message": "checkout completed successfully",
-		"order":   order,
-	})
+	writeSuccess(c, http.StatusCreated, "checkout completed successfully", order)
 }
